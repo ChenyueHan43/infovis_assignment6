@@ -1,13 +1,13 @@
-import { treemap, hierarchy, scaleOrdinal, schemeDark2 } from "d3";
+import { treemap, hierarchy, scaleOrdinal, schemeDark2, treemapSliceDice } from "d3";
 
 function Text({ node, total, idx }) {
     const w = node.x1 - node.x0;
     const h = node.y1 - node.y0;
-    if (w < 25 || h < 15) return null;
+    if (w < 5 || h < 5) return null;
 
     const parentVal = node.parent ? node.parent.value : node.value;
     const pct       = parentVal > 0 ? (node.value / parentVal * 100).toFixed(1) : 0;
-    const fs     = Math.min(12, w / 7);
+    const fs     = 9;
     const lh     = fs + 3;
     const clipId = `leaf-clip-${idx}`;
 
@@ -23,8 +23,10 @@ function Text({ node, total, idx }) {
                 x={node.x0 + 4} y={node.y0 + fs + 4}
                 fontSize={fs} fill="white"
             >
+                {/* Fix 4: space after colon */}
                 <tspan x={node.x0 + 4} dy="0">{`${node.data.attr}:${node.data.name}`}</tspan>
-                <tspan x={node.x0 + 4} dy={lh}>{`Value: ${pct}%`}</tspan>
+                <tspan x={node.x0 + 4} dy={lh}>Value:</tspan>
+                <tspan x={node.x0 + 4} dy={lh}>{`${pct}%`}</tspan>
             </text>
         </g>
     );
@@ -33,7 +35,6 @@ function Text({ node, total, idx }) {
 export function TreeMap(props) {
     const { margin, svg_width, svg_height, tree, selectedCell, setSelectedCell } = props;
 
-    // Use no left margin so the chart aligns with the legend above it
     const innerWidth  = svg_width  - margin.right;
     const innerHeight = svg_height - margin.top  - margin.bottom;
 
@@ -51,13 +52,11 @@ export function TreeMap(props) {
     try {
         root = hierarchy(tree)
             .sum(d => d.children ? 0 : d.value)
-            .sort((a, b) => b.value - a.value);
+            // Alphabetical sort at all depths: 0<1, Female<Male, No<Yes → consistent ordering
+            .sort((a, b) => a.data.name.localeCompare(b.data.name));
 
-        // Tiered padding creates the "box within box" nesting feel:
-        //   depth-0 → 5 px gap between depth-1 siblings  (outermost level, shown as dark-border gap)
-        //   depth-1 → 4 px gap between depth-2 siblings  (middle level, shown as white gap)
-        //   depth-2 → 1 px gap between leaf siblings     (innermost, thin white line)
         treemap()
+            .tile(treemapSliceDice)
             .size([innerWidth, innerHeight])
             .padding(d => d.depth === 0 ? 5 : d.depth === 1 ? 4 : 1)
             (root);
@@ -70,7 +69,6 @@ export function TreeMap(props) {
 
     const total = root.value;
 
-    // Color by depth-2 (second attribute) for ≥3 levels, else depth-1
     const colorDepth = Math.max(1, Math.min(2, root.height - 1));
     const colorNodeMap = new Map();
     root.descendants().forEach(n => {
@@ -91,9 +89,7 @@ export function TreeMap(props) {
         color: color(n.data.name),
     }));
 
-    // depth-1 nodes always get a dark border + watermark (even when they are leaves)
-    const depth1Nodes = root.children || [];
-    // depth-2+ non-leaf nodes get white inner borders
+    const depth1Nodes    = root.children || [];
     const innerGroupNodes = root.descendants().filter(n => n.depth >= 2 && n.children);
 
     return (
@@ -113,80 +109,70 @@ export function TreeMap(props) {
                 width={svg_width} height={svg_height}
                 style={{ width: "100%", height: "auto" }}
             >
-                <g transform={`translate(0,5)`}>
+                <g transform="translate(0,5)">
 
-                    {/* White background so padding gaps appear as white space */}
                     <rect x={0} y={0} width={innerWidth} height={innerHeight} fill="white" />
 
                     {/* Layer 1: filled leaf rectangles */}
-                    {leaves.map((node, i) => {
-                        const isSelected = selectedCell && selectedCell === node.data;
+                    {leaves.map((node, i) => (
+                        <rect
+                            key={i}
+                            x={node.x0} y={node.y0}
+                            width={node.x1 - node.x0} height={node.y1 - node.y0}
+                            fill={getColor(node)}
+                            opacity={0.85}
+                            style={{ cursor: "pointer" }}
+                            onMouseEnter={e => e.currentTarget.setAttribute("fill", "red")}
+                            onMouseLeave={e => e.currentTarget.setAttribute("fill", getColor(node))}
+                        />
+                    ))}
+
+                    {/* Layer 2: depth-1 watermarks — rendered before leaf text so text stays on top */}
+                    {depth1Nodes.map((node, i) => {
+                        const gw = node.x1 - node.x0;
+                        const gh = node.y1 - node.y0;
+                        const label       = `${node.data.attr}: ${node.data.name}`;
+                        const isLandscape = gw >= gh;
+                        const wmSize = isLandscape
+                            ? Math.min((gw * 0.85) / (label.length * 0.6), gh * 0.35, 44)
+                            : Math.min((gh * 0.85) / (label.length * 0.6), gw * 0.72, 44);
+                        const rotation = isLandscape ? 0 : -90;
+                        const cx = (node.x0 + node.x1) / 2;
+                        const cy = (node.y0 + node.y1) / 2;
+                        const clipId = `d1-wm-${i}`;
+                        if (wmSize <= 8) return null;
                         return (
-                            <rect
-                                key={i}
-                                x={node.x0} y={node.y0}
-                                width={node.x1 - node.x0} height={node.y1 - node.y0}
-                                fill={getColor(node)}
-                                opacity={selectedCell ? (isSelected ? 1 : 0.4) : 0.85}
-                                style={{ cursor: "pointer" }}
-                                onClick={() => setSelectedCell(isSelected ? null : node.data)}
-                                onMouseEnter={e => e.currentTarget.setAttribute("fill", "red")}
-                                onMouseLeave={e => e.currentTarget.setAttribute("fill", getColor(node))}
-                            />
+                            <text
+                                key={`wm-${i}`}
+                                x={cx} y={cy}
+                                fontSize={wmSize}
+                                fill="white" fillOpacity={0.22}
+                                textAnchor="middle" dominantBaseline="middle"
+                                transform={`rotate(${rotation}, ${cx}, ${cy})`}
+                                style={{ pointerEvents: "none", userSelect: "none" }}
+                            >
+                                {label}
+                            </text>
                         );
                     })}
 
-                    {/* Layer 2: leaf text labels */}
+                    {/* Layer 3: leaf text labels */}
                     {leaves.map((node, i) => (
                         <Text key={`t-${i}`} node={node} total={total} idx={i} />
                     ))}
 
-                    {/* Layer 3a: depth-1 dark borders + rotated watermarks (always, even for leaves) */}
-                    {depth1Nodes.map((node, i) => {
-                        const gw = node.x1 - node.x0;
-                        const gh = node.y1 - node.y0;
-                        const cx = (node.x0 + node.x1) / 2;
-                        const cy = (node.y0 + node.y1) / 2;
-                        const label    = `${node.data.attr}:${node.data.name}`;
-                        // Landscape (wide): horizontal text — fit label length in width
-                        // Portrait  (tall):  vertical text  — fit label length in height
-                        const isLandscape = gw >= gh;
-                        const wmSize = isLandscape
-                            ? Math.min((gw * 0.85) / (label.length * 0.6), gh * 0.72, 44)
-                            : Math.min((gh * 0.85) / (label.length * 0.6), gw * 0.72, 44);
-                        const rotation = isLandscape ? 0 : -90;
-                        const clipId = `d1-clip-${i}`;
-                        return (
-                            <g key={`d1-${i}`} style={{ pointerEvents: "none" }}>
-                                <rect
-                                    x={node.x0} y={node.y0} width={gw} height={gh}
-                                    fill="none" stroke="#333" strokeWidth={1.5}
-                                />
-                                {wmSize > 8 && (
-                                    <>
-                                        <defs>
-                                            <clipPath id={clipId}>
-                                                <rect x={node.x0} y={node.y0} width={gw} height={gh} />
-                                            </clipPath>
-                                        </defs>
-                                        <text
-                                            clipPath={`url(#${clipId})`}
-                                            x={cx} y={cy}
-                                            fontSize={wmSize}
-                                            fill="#000" fillOpacity={0.2}
-                                            textAnchor="middle" dominantBaseline="middle"
-                                            transform={`rotate(${rotation}, ${cx}, ${cy})`}
-                                            style={{ userSelect: "none" }}
-                                        >
-                                            {label}
-                                        </text>
-                                    </>
-                                )}
-                            </g>
-                        );
-                    })}
+                    {/* Layer 4a: depth-1 dark borders */}
+                    {depth1Nodes.map((node, i) => (
+                        <rect
+                            key={`d1-${i}`}
+                            x={node.x0} y={node.y0}
+                            width={node.x1 - node.x0} height={node.y1 - node.y0}
+                            fill="none" stroke="#333" strokeWidth={1.5}
+                            style={{ pointerEvents: "none" }}
+                        />
+                    ))}
 
-                    {/* Layer 3b: depth-2+ white inner borders (only non-leaf groups) */}
+                    {/* Layer 3b: depth-2+ white inner borders */}
                     {innerGroupNodes.map((node, i) => (
                         <rect
                             key={`ig-${i}`}

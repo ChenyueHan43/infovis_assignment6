@@ -27,7 +27,7 @@ const App = () => {
     const [selectedCell, setSelectedCell] = useState(null);//for highlighting the selected cell in the treemap
     
     const WIDTH = 600;
-    const HEIGHT = 400;
+    const HEIGHT = 390;
     const margin = { top: 20, right: 40, bottom: 20, left: 40 };
     const rawData = useData(csvUrl);
     if (!rawData) {
